@@ -25,6 +25,11 @@ html,body { height:100%; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI'
 .brand-icon { width:38px; height:38px; background:#fff; border-radius:10px; display:flex; align-items:center; justify-content:center; font-size:22px; }
 .brand-title { font-size:20px; font-weight:800; color:#fff; letter-spacing:-0.3px; }
 .brand-sub { font-size:11px; color:rgba(255,255,255,0.65); }
+.sync-badge { margin-left:auto; background:rgba(255,255,255,0.2); border-radius:20px; padding:4px 10px; font-size:11px; color:#fff; display:flex; align-items:center; gap:5px; flex-shrink:0; }
+.sync-dot { width:7px; height:7px; border-radius:50%; background:#4ade80; flex-shrink:0; transition:background 0.3s; }
+.sync-dot.syncing { background:#fbbf24; animation:blink 0.8s infinite; }
+.sync-dot.error   { background:#f87171; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
 .stats-row { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
 .sbox { background:rgba(255,255,255,0.13); border-radius:10px; padding:9px 6px; text-align:center; }
 .sbox-n { font-size:24px; font-weight:800; color:#fff; line-height:1; }
@@ -45,7 +50,6 @@ html,body { height:100%; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI'
 .banner { background:var(--red); border-radius:12px; padding:12px 15px; margin-bottom:14px; display:flex; align-items:flex-start; gap:10px; }
 .banner.hidden { display:none; }
 .pulse { width:9px; height:9px; background:#fff; border-radius:50%; flex-shrink:0; margin-top:3px; animation:blink 1.4s infinite; }
-@keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
 .banner-text { font-size:13px; color:#fff; font-weight:600; line-height:1.5; }
 
 /* CARD */
@@ -65,7 +69,7 @@ html,body { height:100%; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI'
 .badge.warn { background:var(--orange-bg); color:var(--orange); }
 .badge.ok   { background:var(--green-bg); color:var(--green); }
 .bar-wrap { height:4px; background:var(--bg); margin:0 14px; }
-.bar-fill { height:100%; border-radius:2px; }
+.bar-fill { height:100%; border-radius:2px; transition:width 0.4s; }
 .bar-fill.crit { background:var(--red); }
 .bar-fill.warn { background:var(--orange); }
 .bar-fill.ok   { background:var(--green); }
@@ -95,16 +99,33 @@ html,body { height:100%; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI'
 /* TOAST */
 .toast { position:fixed; bottom:28px; left:50%; transform:translateX(-50%) translateY(120px); background:#1C1A18; color:#fff; padding:11px 22px; border-radius:30px; font-size:14px; font-weight:600; z-index:9999; transition:transform 0.28s cubic-bezier(.34,1.56,.64,1); white-space:nowrap; pointer-events:none; }
 .toast.show { transform:translateX(-50%) translateY(0); }
+
+/* LOADING */
+.loading-overlay { position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px; z-index:1000; }
+.loading-spinner { width:40px; height:40px; border:3px solid var(--border); border-top-color:var(--red); border-radius:50%; animation:spin 0.8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+.loading-text { font-size:14px; color:var(--muted); font-weight:500; }
 </style>
 </head>
 <body>
-<div id="app">
+
+<div id="loadingOverlay" class="loading-overlay">
+  <div style="font-size:38px">&#127790;</div>
+  <div class="loading-spinner"></div>
+  <div class="loading-text">Connexion en cours...</div>
+</div>
+
+<div id="app" style="display:none">
   <div class="hdr">
     <div class="hdr-top">
       <div class="brand-icon">&#127790;</div>
       <div>
         <div class="brand-title">Chamas Stock</div>
-        <div class="brand-sub">Gestion des stocks</div>
+        <div class="brand-sub">Stock partag&eacute; en temps r&eacute;el</div>
+      </div>
+      <div class="sync-badge">
+        <div class="sync-dot" id="syncDot"></div>
+        <span id="syncLabel">Connexion...</span>
       </div>
     </div>
     <div class="stats-row">
@@ -127,94 +148,163 @@ html,body { height:100%; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI'
 <div class="toast" id="toastEl"></div>
 
 <script>
-var KEY = 'chamas_v5';
-var CATS = ['Viandes','Feculents','Sauces','Fromages','Legumes','Extras','Desserts','Boissons'];
+// ============================================================
+// FIREBASE — URL de ta base de donn&eacute;es
+// ============================================================
+var FIREBASE_URL = 'https://chamas-stock-default-rtdb.europe-west1.firebasedatabase.app';
+var DB = FIREBASE_URL + '/stock.json';
+
 var CATS_DISPLAY = ['Viandes','F\u00e9culents','Sauces','Fromages','L\u00e9gumes','Extras','Desserts','Boissons'];
 
 var DEFAULTS = [
-  {id:1,  name:'Viande hach\u00e9e',      cat:'Viandes',   emoji:'\ud83e\udd69', qty:3,  unit:'kg',      max:20},
-  {id:2,  name:'Tenders poulet',     cat:'Viandes',   emoji:'\ud83c\udf57', qty:8,  unit:'kg',      max:20},
-  {id:3,  name:'Escalope poulet',    cat:'Viandes',   emoji:'\ud83c\udf57', qty:12, unit:'kg',      max:20},
-  {id:4,  name:'Poulet curry',       cat:'Viandes',   emoji:'\ud83c\udf5b', qty:6,  unit:'kg',      max:20},
-  {id:5,  name:'Bacon / Lardons',    cat:'Viandes',   emoji:'\ud83e\udd53', qty:4,  unit:'kg',      max:15},
-  {id:6,  name:'Viande kebab',       cat:'Viandes',   emoji:'\ud83c\udf2f', qty:14, unit:'kg',      max:20},
-  {id:7,  name:'Cordon bleu',        cat:'Viandes',   emoji:'\ud83c\udf56', qty:9,  unit:'pcs',     max:40},
-  {id:8,  name:'Galette veggie',     cat:'Viandes',   emoji:'\ud83e\udd57', qty:2,  unit:'pcs',     max:30},
-  {id:9,  name:'Tortillas / Wraps',  cat:'F\u00e9culents', emoji:'\ud83e\uded3', qty:7,  unit:'paquets', max:20},
-  {id:10, name:'Frites',             cat:'F\u00e9culents', emoji:'\ud83c\udf5f', qty:15, unit:'kg',      max:25},
-  {id:11, name:'Riz',                cat:'F\u00e9culents', emoji:'\ud83c\udf5a', qty:11, unit:'kg',      max:20},
-  {id:12, name:'Sauce fromag\u00e8re',   cat:'Sauces',    emoji:'\ud83e\uddc0', qty:3,  unit:'L',       max:15},
-  {id:13, name:'Sauce 2014',         cat:'Sauces',    emoji:'\ud83e\udd6b', qty:12, unit:'L',       max:15},
-  {id:14, name:'Sauce alg\u00e9rienne',  cat:'Sauces',    emoji:'\ud83c\udf36', qty:6,  unit:'L',       max:12},
-  {id:15, name:'Sauce barbecue',     cat:'Sauces',    emoji:'\ud83c\udf56', qty:9,  unit:'L',       max:12},
-  {id:16, name:'Sauce White BBQ',    cat:'Sauces',    emoji:'\ud83e\udd6b', qty:4,  unit:'L',       max:12},
-  {id:17, name:'Sauce Biggy Burger', cat:'Sauces',    emoji:'\ud83c\udf54', qty:5,  unit:'L',       max:10},
-  {id:18, name:'Mozzarella',         cat:'Fromages',  emoji:'\ud83e\uddc0', qty:8,  unit:'kg',      max:15},
-  {id:19, name:'Cheddar',            cat:'Fromages',  emoji:'\ud83e\uddc0', qty:13, unit:'kg',      max:15},
-  {id:20, name:'Reblochon',          cat:'Fromages',  emoji:'\ud83e\uddc0', qty:2,  unit:'kg',      max:10},
-  {id:21, name:'Ch\u00e8vre',             cat:'Fromages',  emoji:'\ud83d\udc10', qty:7,  unit:'kg',      max:10},
-  {id:22, name:'Raclette',           cat:'Fromages',  emoji:'\ud83e\uddc0', qty:5,  unit:'kg',      max:10},
-  {id:23, name:'Salade',             cat:'L\u00e9gumes',   emoji:'\ud83e\udd6c', qty:16, unit:'pi\u00e8ces',  max:20},
-  {id:24, name:'Tomates',            cat:'L\u00e9gumes',   emoji:'\ud83c\udf45', qty:4,  unit:'kg',      max:10},
-  {id:25, name:'Poivrons grill\u00e9s',  cat:'L\u00e9gumes',   emoji:'\ud83e\uded1', qty:11, unit:'kg',      max:10},
-  {id:26, name:'Oignons crispy',     cat:'L\u00e9gumes',   emoji:'\ud83e\uddc5', qty:6,  unit:'kg',      max:10},
-  {id:27, name:'Champignons',        cat:'L\u00e9gumes',   emoji:'\ud83c\udf44', qty:9,  unit:'kg',      max:8},
-  {id:28, name:'Nuggets',            cat:'Extras',    emoji:'\ud83c\udf57', qty:7,  unit:'paquets', max:15},
-  {id:29, name:'Mozza sticks',       cat:'Extras',    emoji:'\ud83e\uddc0', qty:4,  unit:'paquets', max:15},
-  {id:30, name:'Onion rings',        cat:'Extras',    emoji:'\ud83e\uddc5', qty:2,  unit:'paquets', max:15},
-  {id:31, name:'Churros',            cat:'Desserts',  emoji:'\ud83e\udd69', qty:10, unit:'paquets', max:15},
-  {id:32, name:'Coca-Cola',          cat:'Boissons',  emoji:'\ud83e\udd64', qty:20, unit:'cartons', max:30},
-  {id:33, name:'Lipton',             cat:'Boissons',  emoji:'\ud83c\udf75', qty:8,  unit:'cartons', max:20},
-  {id:34, name:'Eau',                cat:'Boissons',  emoji:'\ud83d\udca7', qty:3,  unit:'cartons', max:20}
+  {id:1,  name:'Viande hach\u00e9e',      cat:'Viandes',    emoji:'\ud83e\udd69', qty:3,  unit:'kg',      max:20},
+  {id:2,  name:'Tenders poulet',      cat:'Viandes',    emoji:'\ud83c\udf57', qty:8,  unit:'kg',      max:20},
+  {id:3,  name:'Escalope poulet',     cat:'Viandes',    emoji:'\ud83c\udf57', qty:12, unit:'kg',      max:20},
+  {id:4,  name:'Poulet curry',        cat:'Viandes',    emoji:'\ud83c\udf5b', qty:6,  unit:'kg',      max:20},
+  {id:5,  name:'Bacon / Lardons',     cat:'Viandes',    emoji:'\ud83e\udd53', qty:4,  unit:'kg',      max:15},
+  {id:6,  name:'Viande kebab',        cat:'Viandes',    emoji:'\ud83c\udf2f', qty:14, unit:'kg',      max:20},
+  {id:7,  name:'Cordon bleu',         cat:'Viandes',    emoji:'\ud83c\udf56', qty:9,  unit:'pcs',     max:40},
+  {id:8,  name:'Galette veggie',      cat:'Viandes',    emoji:'\ud83e\udd57', qty:2,  unit:'pcs',     max:30},
+  {id:9,  name:'Tortillas / Wraps',   cat:'F\u00e9culents', emoji:'\ud83e\uded3', qty:7,  unit:'paquets', max:20},
+  {id:10, name:'Frites',              cat:'F\u00e9culents', emoji:'\ud83c\udf5f', qty:15, unit:'kg',      max:25},
+  {id:11, name:'Riz',                 cat:'F\u00e9culents', emoji:'\ud83c\udf5a', qty:11, unit:'kg',      max:20},
+  {id:12, name:'Sauce fromag\u00e8re',    cat:'Sauces',     emoji:'\ud83e\uddc0', qty:3,  unit:'L',       max:15},
+  {id:13, name:'Sauce 2014',          cat:'Sauces',     emoji:'\ud83e\udd6b', qty:12, unit:'L',       max:15},
+  {id:14, name:'Sauce alg\u00e9rienne',   cat:'Sauces',     emoji:'\ud83c\udf36', qty:6,  unit:'L',       max:12},
+  {id:15, name:'Sauce barbecue',      cat:'Sauces',     emoji:'\ud83c\udf56', qty:9,  unit:'L',       max:12},
+  {id:16, name:'Sauce White BBQ',     cat:'Sauces',     emoji:'\ud83e\udd6b', qty:4,  unit:'L',       max:12},
+  {id:17, name:'Sauce Biggy Burger',  cat:'Sauces',     emoji:'\ud83c\udf54', qty:5,  unit:'L',       max:10},
+  {id:18, name:'Mozzarella',          cat:'Fromages',   emoji:'\ud83e\uddc0', qty:8,  unit:'kg',      max:15},
+  {id:19, name:'Cheddar',             cat:'Fromages',   emoji:'\ud83e\uddc0', qty:13, unit:'kg',      max:15},
+  {id:20, name:'Reblochon',           cat:'Fromages',   emoji:'\ud83e\uddc0', qty:2,  unit:'kg',      max:10},
+  {id:21, name:'Ch\u00e8vre',              cat:'Fromages',   emoji:'\ud83d\udc10', qty:7,  unit:'kg',      max:10},
+  {id:22, name:'Raclette',            cat:'Fromages',   emoji:'\ud83e\uddc0', qty:5,  unit:'kg',      max:10},
+  {id:23, name:'Salade',              cat:'L\u00e9gumes',    emoji:'\ud83e\udd6c', qty:16, unit:'pi\u00e8ces',  max:20},
+  {id:24, name:'Tomates',             cat:'L\u00e9gumes',    emoji:'\ud83c\udf45', qty:4,  unit:'kg',      max:10},
+  {id:25, name:'Poivrons grill\u00e9s',   cat:'L\u00e9gumes',    emoji:'\ud83e\uded1', qty:11, unit:'kg',      max:10},
+  {id:26, name:'Oignons crispy',      cat:'L\u00e9gumes',    emoji:'\ud83e\uddc5', qty:6,  unit:'kg',      max:10},
+  {id:27, name:'Champignons',         cat:'L\u00e9gumes',    emoji:'\ud83c\udf44', qty:9,  unit:'kg',      max:8},
+  {id:28, name:'Nuggets',             cat:'Extras',     emoji:'\ud83c\udf57', qty:7,  unit:'paquets', max:15},
+  {id:29, name:'Mozza sticks',        cat:'Extras',     emoji:'\ud83e\uddc0', qty:4,  unit:'paquets', max:15},
+  {id:30, name:'Onion rings',         cat:'Extras',     emoji:'\ud83e\uddc5', qty:2,  unit:'paquets', max:15},
+  {id:31, name:'Churros',             cat:'Desserts',   emoji:'\ud83e\udd69', qty:10, unit:'paquets', max:15},
+  {id:32, name:'Coca-Cola',           cat:'Boissons',   emoji:'\ud83e\udd64', qty:20, unit:'cartons', max:30},
+  {id:33, name:'Lipton',              cat:'Boissons',   emoji:'\ud83c\udf75', qty:8,  unit:'cartons', max:20},
+  {id:34, name:'Eau',                 cat:'Boissons',   emoji:'\ud83d\udca7', qty:3,  unit:'cartons', max:20}
 ];
 
 var items = [];
 var activeTab = 'Tous';
 var nextId = 300;
+var isSaving = false;
+var lastRemoteUpdate = 0;
 
-function saveData() {
-  try { localStorage.setItem(KEY, JSON.stringify({items:items, nextId:nextId})); } catch(e) {}
+// ---- SYNC STATUS ----
+function setSyncStatus(status, label) {
+  var dot = document.getElementById('syncDot');
+  var lbl = document.getElementById('syncLabel');
+  dot.className = 'sync-dot' + (status === 'syncing' ? ' syncing' : status === 'error' ? ' error' : '');
+  lbl.textContent = label || (status === 'ok' ? 'Synchronis\u00e9' : status === 'syncing' ? 'Sync...' : 'Hors ligne');
 }
-function loadData() {
+
+// ---- FIREBASE ----
+async function fbSave() {
+  var data = { items: items, nextId: nextId, updatedAt: Date.now() };
+  var resp = await fetch(DB, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  if (!resp.ok) throw new Error('Firebase PUT ' + resp.status);
+  lastRemoteUpdate = data.updatedAt;
+}
+
+async function fbLoad() {
+  var resp = await fetch(DB);
+  if (!resp.ok) throw new Error('Firebase GET ' + resp.status);
+  return resp.json();
+}
+
+// ---- SAVE ----
+async function saveData() {
+  if (isSaving) return;
+  isSaving = true;
+  setSyncStatus('syncing');
   try {
-    var raw = localStorage.getItem(KEY);
-    if (raw) {
-      var d = JSON.parse(raw);
-      items = d.items || [];
-      nextId = d.nextId || 300;
-    } else {
-      items = JSON.parse(JSON.stringify(DEFAULTS));
-      saveData();
-    }
+    await fbSave();
+    setSyncStatus('ok');
   } catch(e) {
-    items = JSON.parse(JSON.stringify(DEFAULTS));
+    setSyncStatus('error', 'Erreur sync');
+    showToast('\u26a0\ufe0f Erreur de synchronisation');
+  } finally {
+    isSaving = false;
   }
 }
 
-function st(qty) { return qty < 5 ? 'crit' : qty <= 10 ? 'warn' : 'ok'; }
-function lb(qty) { return qty < 5 ? 'Critique' : qty <= 10 ? 'Faible' : 'OK'; }
+// ---- LOAD ----
+async function loadData() {
+  try {
+    var d = await fbLoad();
+    if (d && d.items && d.items.length > 0) {
+      items = d.items;
+      nextId = d.nextId || 300;
+      lastRemoteUpdate = d.updatedAt || 0;
+    } else {
+      // Base vide → on initialise avec les d\u00e9fauts
+      items = JSON.parse(JSON.stringify(DEFAULTS));
+      nextId = 300;
+      await fbSave();
+    }
+    setSyncStatus('ok');
+  } catch(e) {
+    // Offline fallback
+    setSyncStatus('error', 'Hors ligne');
+    items = JSON.parse(JSON.stringify(DEFAULTS));
+    showToast('\u26a0\ufe0f Mode hors ligne');
+  }
+}
+
+// ---- POLL toutes les 5 secondes ----
+async function pollSync() {
+  if (isSaving) return;
+  try {
+    var d = await fbLoad();
+    if (d && d.updatedAt && d.updatedAt > lastRemoteUpdate) {
+      items = d.items || [];
+      nextId = d.nextId || 300;
+      lastRemoteUpdate = d.updatedAt;
+      render();
+      showToast('\ud83d\udd04 Stock mis \u00e0 jour par un ami !');
+    }
+    setSyncStatus('ok');
+  } catch(e) {
+    setSyncStatus('error', 'Hors ligne');
+  }
+}
+
+// ---- UTILS ----
+function st(qty)      { return qty < 5 ? 'crit' : qty <= 10 ? 'warn' : 'ok'; }
+function lb(qty)      { return qty < 5 ? 'Critique' : qty <= 10 ? 'Faible' : 'OK'; }
 function pc(qty, max) { return Math.min(100, Math.round(qty / max * 100)); }
 
 function getFiltered() {
   var list;
-  if (activeTab === 'Tous') {
-    list = items.slice();
-  } else if (activeTab === 'Alertes') {
-    list = items.filter(function(i) { return i.qty < 11; });
-  } else {
-    list = items.filter(function(i) { return i.cat === activeTab; });
-  }
-  list.sort(function(a,b) { return a.qty - b.qty; });
+  if      (activeTab === 'Tous')    list = items.slice();
+  else if (activeTab === 'Alertes') list = items.filter(function(i){ return i.qty < 11; });
+  else                              list = items.filter(function(i){ return i.cat === activeTab; });
+  list.sort(function(a,b){ return a.qty - b.qty; });
   return list;
 }
 
 function getUniqueCats() {
   var seen = {}, cats = [];
-  items.forEach(function(i) { if (!seen[i.cat]) { seen[i.cat]=true; cats.push(i.cat); } });
+  items.forEach(function(i){ if (!seen[i.cat]){ seen[i.cat]=true; cats.push(i.cat); } });
   return cats;
 }
 
-// ---- RENDER TABS ----
+// ---- RENDER ----
+function render() { renderTabs(); renderStats(); renderList(); }
+
 function renderTabs() {
   var allTabs = ['Tous','Alertes'].concat(getUniqueCats());
   var el = document.getElementById('tabsEl');
@@ -223,287 +313,186 @@ function renderTabs() {
     var btn = document.createElement('button');
     btn.className = 'tab' + (t === activeTab ? ' active' : '');
     btn.textContent = t === 'Alertes' ? '\ud83d\udd34 Alertes' : t;
-    btn.addEventListener('click', function() { setTab(t); });
+    btn.addEventListener('click', function(){ activeTab = t; render(); });
     el.appendChild(btn);
   });
 }
 
-// ---- RENDER STATS ----
 function renderStats() {
   var red = 0, orange = 0, critNames = [];
-  items.forEach(function(i) {
-    if (i.qty < 5) { red++; critNames.push(i.name); }
-    else if (i.qty <= 10) orange++;
+  items.forEach(function(i){
+    if (i.qty < 5)       { red++;    critNames.push(i.name); }
+    else if (i.qty <= 10){ orange++; }
   });
-  document.getElementById('statTotal').textContent = items.length;
-  document.getElementById('statRed').textContent = red;
+  document.getElementById('statTotal').textContent  = items.length;
+  document.getElementById('statRed').textContent    = red;
   document.getElementById('statOrange').textContent = orange;
-
   var banner = document.getElementById('bannerEl');
   if (critNames.length > 0) {
     banner.classList.remove('hidden');
     document.getElementById('bannerText').textContent =
       critNames.length + ' article' + (critNames.length > 1 ? 's' : '') +
-      ' en stock critique : ' + critNames.join(', ');
+      ' en stock critique\u00a0: ' + critNames.join(', ');
   } else {
     banner.classList.add('hidden');
   }
 }
 
-// ---- RENDER LIST ----
 function renderList() {
   var list = getFiltered();
   var el = document.getElementById('listEl');
   el.innerHTML = '';
-
   if (list.length === 0) {
     var empty = document.createElement('div');
     empty.className = 'empty';
     empty.innerHTML = '<div class="empty-icon">\ud83d\udce6</div><div>Aucun article ici</div>';
     el.appendChild(empty);
   } else {
-    list.forEach(function(item) {
-      el.appendChild(makeCard(item));
-    });
+    list.forEach(function(item){ el.appendChild(makeCard(item)); });
   }
-
-  // Form
-  var secLabel = document.createElement('div');
-  secLabel.className = 'sec-label';
-  secLabel.textContent = 'Ajouter un ingr\u00e9dient';
-  el.appendChild(secLabel);
+  var sec = document.createElement('div');
+  sec.className = 'sec-label';
+  sec.textContent = 'Ajouter un ingr\u00e9dient';
+  el.appendChild(sec);
   el.appendChild(makeForm());
 }
 
 function makeCard(item) {
-  var s = st(item.qty);
-  var p = pc(item.qty, item.max);
+  var s = st(item.qty), p = pc(item.qty, item.max);
   var div = document.createElement('div');
   div.className = 'card' + (s !== 'ok' ? ' ' + s : '');
-  div.id = 'card-' + item.id;
 
-  // Top row
-  var top = document.createElement('div');
-  top.className = 'card-top';
-
-  var emojiDiv = document.createElement('div');
-  emojiDiv.className = 'card-emoji ' + s;
-  emojiDiv.textContent = item.emoji;
-
-  var info = document.createElement('div');
-  info.className = 'card-info';
-  var nameDiv = document.createElement('div');
-  nameDiv.className = 'card-name';
-  nameDiv.textContent = item.name;
-  var catDiv = document.createElement('div');
-  catDiv.className = 'card-cat';
-  catDiv.textContent = item.cat;
-  info.appendChild(nameDiv);
-  info.appendChild(catDiv);
-
-  var badge = document.createElement('div');
-  badge.className = 'badge ' + s;
-  badge.textContent = lb(item.qty);
-
-  top.appendChild(emojiDiv);
-  top.appendChild(info);
-  top.appendChild(badge);
+  // Top
+  var top = document.createElement('div'); top.className = 'card-top';
+  var em  = document.createElement('div'); em.className = 'card-emoji ' + s; em.textContent = item.emoji;
+  var inf = document.createElement('div'); inf.className = 'card-info';
+  var nd  = document.createElement('div'); nd.className  = 'card-name'; nd.textContent = item.name;
+  var cd  = document.createElement('div'); cd.className  = 'card-cat';  cd.textContent = item.cat;
+  inf.appendChild(nd); inf.appendChild(cd);
+  var badge = document.createElement('div'); badge.className = 'badge ' + s; badge.textContent = lb(item.qty);
+  top.appendChild(em); top.appendChild(inf); top.appendChild(badge);
   div.appendChild(top);
 
   // Bar
-  var barWrap = document.createElement('div');
-  barWrap.className = 'bar-wrap';
-  var barFill = document.createElement('div');
-  barFill.className = 'bar-fill ' + s;
-  barFill.style.width = p + '%';
-  barWrap.appendChild(barFill);
-  div.appendChild(barWrap);
+  var bw = document.createElement('div'); bw.className = 'bar-wrap';
+  var bf = document.createElement('div'); bf.className = 'bar-fill ' + s; bf.style.width = p + '%';
+  bw.appendChild(bf); div.appendChild(bw);
 
   // Controls
-  var ctrl = document.createElement('div');
-  ctrl.className = 'card-ctrl';
+  var ctrl = document.createElement('div'); ctrl.className = 'card-ctrl';
+  var bm   = document.createElement('button'); bm.className = 'btn-pm'; bm.textContent = '\u2212';
+  var inp  = document.createElement('input');
+  inp.className = 'qty-input'; inp.type = 'number'; inp.min = '0'; inp.inputMode = 'numeric'; inp.value = item.qty;
+  var bp   = document.createElement('button'); bp.className = 'btn-pm'; bp.textContent = '+';
+  var ul   = document.createElement('span');  ul.className  = 'unit-label'; ul.textContent = item.unit;
+  var bd   = document.createElement('button'); bd.className = 'btn-del'; bd.textContent = '\u2715';
 
-  var btnMinus = document.createElement('button');
-  btnMinus.className = 'btn-pm';
-  btnMinus.textContent = '\u2212';
-  btnMinus.addEventListener('click', function() { changeQty(item.id, -1); });
+  (function(id){
+    bm.addEventListener('click',  function(){ changeQty(id, -1); });
+    bp.addEventListener('click',  function(){ changeQty(id,  1); });
+    inp.addEventListener('change',function(){ setQty(id, this.value); });
+    bd.addEventListener('click',  function(){ deleteItem(id); });
+  })(item.id);
 
-  var input = document.createElement('input');
-  input.className = 'qty-input';
-  input.type = 'number';
-  input.min = '0';
-  input.inputMode = 'numeric';
-  input.value = item.qty;
-  input.addEventListener('change', function() { setQty(item.id, this.value); });
-
-  var btnPlus = document.createElement('button');
-  btnPlus.className = 'btn-pm';
-  btnPlus.textContent = '+';
-  btnPlus.addEventListener('click', function() { changeQty(item.id, 1); });
-
-  var unit = document.createElement('span');
-  unit.className = 'unit-label';
-  unit.textContent = item.unit;
-
-  var btnDel = document.createElement('button');
-  btnDel.className = 'btn-del';
-  btnDel.textContent = '\u2715';
-  btnDel.addEventListener('click', function() { deleteItem(item.id); });
-
-  ctrl.appendChild(btnMinus);
-  ctrl.appendChild(input);
-  ctrl.appendChild(btnPlus);
-  ctrl.appendChild(unit);
-  ctrl.appendChild(btnDel);
+  ctrl.appendChild(bm); ctrl.appendChild(inp); ctrl.appendChild(bp);
+  ctrl.appendChild(ul); ctrl.appendChild(bd);
   div.appendChild(ctrl);
-
   return div;
 }
 
 function makeForm() {
-  var box = document.createElement('div');
-  box.className = 'form-box';
+  var box = document.createElement('div'); box.className = 'form-box';
+  var h3  = document.createElement('h3');  h3.textContent = 'Nouvel ingr\u00e9dient'; box.appendChild(h3);
 
-  var h3 = document.createElement('h3');
-  h3.textContent = 'Nouvel ingr\u00e9dient';
-  box.appendChild(h3);
-
-  // Row 1: nom + cat
-  var r1 = document.createElement('div');
-  r1.className = 'form-grid';
-
-  var fNom = makeField('Nom', 'input', {type:'text', id:'f-name', placeholder:'ex: Guacamole'});
-  var fCat = makeCatField();
-  r1.appendChild(fNom);
-  r1.appendChild(fCat);
+  var r1 = document.createElement('div'); r1.className = 'form-grid';
+  r1.appendChild(mkField('Nom',       'input',  {type:'text',   id:'f-name', placeholder:'ex: Guacamole'}));
+  r1.appendChild(mkCatField());
   box.appendChild(r1);
 
-  // Row 2: qty + unit
-  var r2 = document.createElement('div');
-  r2.className = 'form-grid';
-  var fQty = makeField('Quantit\u00e9', 'input', {type:'number', id:'f-qty', value:'10', min:'0', inputMode:'numeric'});
-  var fUnit = makeField('Unit\u00e9', 'input', {type:'text', id:'f-unit', placeholder:'kg / L / pcs', value:'kg'});
-  r2.appendChild(fQty);
-  r2.appendChild(fUnit);
+  var r2 = document.createElement('div'); r2.className = 'form-grid';
+  r2.appendChild(mkField('Quantit\u00e9', 'input', {type:'number', id:'f-qty',  value:'10', min:'0', inputMode:'numeric'}));
+  r2.appendChild(mkField('Unit\u00e9',    'input', {type:'text',   id:'f-unit', placeholder:'kg / L / pcs', value:'kg'}));
   box.appendChild(r2);
 
-  // Row 3: emoji + max
-  var r3 = document.createElement('div');
-  r3.className = 'form-grid';
-  var fEmoji = makeField('Emoji', 'input', {type:'text', id:'f-emoji', value:'\ud83d\udce6', maxLength:'2'});
-  var fMax = makeField('Stock max', 'input', {type:'number', id:'f-max', value:'20', min:'1', inputMode:'numeric'});
-  r3.appendChild(fEmoji);
-  r3.appendChild(fMax);
+  var r3 = document.createElement('div'); r3.className = 'form-grid';
+  r3.appendChild(mkField('Emoji',     'input', {type:'text',   id:'f-emoji', value:'\ud83d\udce6', maxLength:'2'}));
+  r3.appendChild(mkField('Stock max', 'input', {type:'number', id:'f-max',   value:'20', min:'1', inputMode:'numeric'}));
   box.appendChild(r3);
 
   var btn = document.createElement('button');
-  btn.className = 'btn-add';
-  btn.textContent = '\u271a Ajouter au stock';
+  btn.className = 'btn-add'; btn.textContent = '\u271a Ajouter au stock';
   btn.addEventListener('click', addItem);
   box.appendChild(btn);
-
   return box;
 }
 
-function makeField(labelText, tag, attrs) {
-  var wrap = document.createElement('div');
-  wrap.className = 'field';
-  var lbl = document.createElement('label');
-  lbl.textContent = labelText;
-  var el = document.createElement(tag);
-  Object.keys(attrs).forEach(function(k) { el[k] = attrs[k]; });
-  wrap.appendChild(lbl);
-  wrap.appendChild(el);
+function mkField(labelText, tag, attrs) {
+  var wrap = document.createElement('div'); wrap.className = 'field';
+  var lbl  = document.createElement('label'); lbl.textContent = labelText;
+  var el   = document.createElement(tag);
+  Object.keys(attrs).forEach(function(k){ el[k] = attrs[k]; });
+  wrap.appendChild(lbl); wrap.appendChild(el);
   return wrap;
 }
 
-function makeCatField() {
-  var wrap = document.createElement('div');
-  wrap.className = 'field';
-  var lbl = document.createElement('label');
-  lbl.textContent = 'Cat\u00e9gorie';
-  var sel = document.createElement('select');
-  sel.id = 'f-cat';
-  var cats = getUniqueCats();
-  if (cats.length === 0) cats = CATS_DISPLAY;
-  cats.forEach(function(c) {
-    var opt = document.createElement('option');
-    opt.value = c;
-    opt.textContent = c;
-    sel.appendChild(opt);
+function mkCatField() {
+  var wrap = document.createElement('div'); wrap.className = 'field';
+  var lbl  = document.createElement('label'); lbl.textContent = 'Cat\u00e9gorie';
+  var sel  = document.createElement('select'); sel.id = 'f-cat';
+  var cats = getUniqueCats(); if (cats.length === 0) cats = CATS_DISPLAY;
+  cats.forEach(function(c){
+    var opt = document.createElement('option'); opt.value = c; opt.textContent = c; sel.appendChild(opt);
   });
-  wrap.appendChild(lbl);
-  wrap.appendChild(sel);
+  wrap.appendChild(lbl); wrap.appendChild(sel);
   return wrap;
 }
 
 // ---- ACTIONS ----
-function render() {
-  renderTabs();
-  renderStats();
-  renderList();
-}
-
-function setTab(tab) {
-  activeTab = tab;
-  render();
-}
-
 function changeQty(id, delta) {
-  for (var i = 0; i < items.length; i++) {
-    if (items[i].id === id) {
-      items[i].qty = Math.max(0, items[i].qty + delta);
-      break;
-    }
+  for (var i=0; i<items.length; i++) {
+    if (items[i].id === id){ items[i].qty = Math.max(0, items[i].qty + delta); break; }
   }
-  saveData();
-  render();
+  saveData(); render();
 }
-
 function setQty(id, val) {
-  for (var i = 0; i < items.length; i++) {
-    if (items[i].id === id) {
-      items[i].qty = Math.max(0, parseInt(val) || 0);
-      break;
-    }
+  for (var i=0; i<items.length; i++) {
+    if (items[i].id === id){ items[i].qty = Math.max(0, parseInt(val)||0); break; }
   }
-  saveData();
-  render();
+  saveData(); render();
 }
-
 function deleteItem(id) {
   if (!confirm('Supprimer cet ingr\u00e9dient ?')) return;
-  items = items.filter(function(i) { return i.id !== id; });
-  saveData();
-  render();
-  showToast('Supprim\u00e9 \u2713');
+  items = items.filter(function(i){ return i.id !== id; });
+  saveData(); render(); showToast('Supprim\u00e9 \u2713');
 }
-
 function addItem() {
   var nameEl = document.getElementById('f-name');
-  var name = nameEl ? nameEl.value.trim() : '';
+  var name   = nameEl ? nameEl.value.trim() : '';
   if (!name) { showToast('\u274c Entre un nom !'); return; }
   var cat   = document.getElementById('f-cat').value;
-  var qty   = parseInt(document.getElementById('f-qty').value) || 0;
-  var unit  = document.getElementById('f-unit').value.trim() || 'pcs';
-  var emoji = document.getElementById('f-emoji').value.trim() || '\ud83d\udce6';
-  var max   = parseInt(document.getElementById('f-max').value) || 20;
+  var qty   = parseInt(document.getElementById('f-qty').value)  || 0;
+  var unit  = document.getElementById('f-unit').value.trim()    || 'pcs';
+  var emoji = document.getElementById('f-emoji').value.trim()   || '\ud83d\udce6';
+  var max   = parseInt(document.getElementById('f-max').value)  || 20;
   items.push({id:nextId++, name:name, cat:cat, qty:qty, unit:unit, emoji:emoji, max:max});
-  saveData();
-  render();
+  saveData(); render();
   showToast('\u2705 ' + name + ' ajout\u00e9 !');
 }
-
 function showToast(msg) {
   var el = document.getElementById('toastEl');
-  el.textContent = msg;
-  el.classList.add('show');
-  setTimeout(function() { el.classList.remove('show'); }, 2400);
+  el.textContent = msg; el.classList.add('show');
+  setTimeout(function(){ el.classList.remove('show'); }, 2400);
 }
 
 // ---- INIT ----
-loadData();
-render();
+(async function(){
+  await loadData();
+  document.getElementById('loadingOverlay').style.display = 'none';
+  document.getElementById('app').style.display = 'flex';
+  render();
+  // Sync temps r\u00e9el toutes les 5 secondes
+  setInterval(pollSync, 5000);
+})();
 </script>
 </body>
 </html>
